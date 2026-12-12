@@ -1,0 +1,61 @@
+# Steuerung einer Trainingskette (Runden nacheinander) auf einem GitHub-Rechner, damit der Laptop aus sein kann.
+# Vorlage; liegt im Trainings-Repo unter .github/workflows/kette.yml. Startet die eigentlichen Laeufe ueber lauf.yml.
+# Das Token gilt nur fuer dieses Repo und nur fuer die Dauer des Laufs.
+name: viria-kette
+run-name: ${{ inputs.name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name der Kette
+        required: true
+        type: string
+      paket:
+        description: Name des verschluesselten Pakets im Release "pakete"
+        required: true
+        type: string
+      von:
+        description: erste Runde
+        required: true
+        type: string
+      bis:
+        description: letzte Runde
+        required: true
+        type: string
+
+permissions:
+  contents: write    # Pakete ins Release laden
+  actions: write     # Laeufe starten, Ergebnisse holen
+
+concurrency: viria-kette
+
+jobs:
+  kette:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Kette
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAKET: ${{ inputs.paket }}
+          VON: ${{ inputs.von }}
+          BIS: ${{ inputs.bis }}
+          SCHLUESSEL: ${{ secrets.VIRIA_SCHLUESSEL }}
+        run: |
+          umask 077
+          gh release download pakete -R "$GITHUB_REPOSITORY" -p "$PAKET" -D "$RUNNER_TEMP"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:SCHLUESSEL \
+            -in "$RUNNER_TEMP/$PAKET" -out "$RUNNER_TEMP/paket.zip"
+          mkdir -p "$RUNNER_TEMP/viria"
+          unzip -q "$RUNNER_TEMP/paket.zip" -d "$RUNNER_TEMP/viria"
+          cd "$RUNNER_TEMP/viria"
+          mkdir -p training/modelle_archiv
+          printf '%s' "$SCHLUESSEL" > training/gha/schluessel.txt
+          python -E -u training/ergebnisse/z11_kette.py --von "$VON" --bis "$BIS"
